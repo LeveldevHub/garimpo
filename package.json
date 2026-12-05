@@ -29,7 +29,7 @@
     "better-sqlite3": "^12.11.1",
     "lucide-react": "^1.79.0",
     "maplibre-gl": "^6.20.0",
-    "next": "^16.4.6",
+    "next": "^16.5.0",
     "open-bot-avatar": "^0.4.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
@@ -49,5 +49,9 @@
     "prisma": "^7.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6"
   }
 }
