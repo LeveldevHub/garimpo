@@ -33,6 +33,7 @@ import pino from "pino";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { limparSessao } from "./sessao";
+import { ehDestinoPublico, gruposAdmin } from "./publicar";
 
 try { process.loadEnvFile(); } catch { /* sem .env: usa só o ambiente do processo */ }
 
@@ -44,6 +45,8 @@ const SESSAO_DIR = path.resolve(process.cwd(), ".sessao");
 const MAX_BODY_BYTES = 20_000;
 /** /enviar-audio leva a nota de voz em base64. */
 const MAX_AUDIO_BYTES = 12_000_000;
+/** /publicar leva a imagem da oferta em base64. */
+const MAX_IMAGEM_BYTES = 8_000_000;
 
 type Estado = "desconectado" | "aguardando_qr" | "reconectando" | "conectado";
 
@@ -293,6 +296,37 @@ async function enviarAudio(jid: string, base64: string, mimetype: string) {
   return { id, jid: r.key.remoteJid ?? jid, em: new Date().toISOString() };
 }
 
+/**
+ * Publicação do bot de ofertas em canal ou grupo de avisos. Separado do /enviar da prospecção:
+ * sem "digitando…" e só aceita @newsletter e @g.us, nunca conversa privada.
+ */
+async function publicar(jid: string, texto: string, imagemBase64?: string, mimetype = "image/png") {
+  if (!sock || estado !== "conectado") throw new HttpError(409, { motivo: "desconectado" });
+  if (!ehDestinoPublico(jid)) throw new HttpError(400, { motivo: "destino_nao_publico" });
+  const r = await sock.sendMessage(jid, imagemBase64
+    ? { image: Buffer.from(imagemBase64, "base64"), caption: texto, mimetype }
+    : { text: texto });
+  const id = r?.key.id;
+  if (!id) throw new HttpError(502, { motivo: "envio_sem_id" });
+  enviados.add(id);
+  return { id, jid, em: new Date().toISOString() };
+}
+
+/** Grupos/comunidades em que este número é admin e, com o código do convite, o JID de um canal. */
+async function canais(convite: string | null) {
+  if (!sock || estado !== "conectado") throw new HttpError(409, { motivo: "desconectado" });
+  const eu = sock.user;
+  const grupos = gruposAdmin(await sock.groupFetchAllParticipating() as never, [
+    eu?.id ? jidNormalizedUser(eu.id) : "", eu?.lid ? jidNormalizedUser(eu.lid) : "",
+  ]);
+  let canal: Record<string, unknown> | null = null;
+  if (convite) {
+    const m = await sock.newsletterMetadata("invite", convite).catch(() => null) as Record<string, unknown> | null;
+    canal = m ? { jid: m.id, nome: (m.thread_metadata as { name?: { text?: string } } | undefined)?.name?.text ?? m.name ?? null, papel: (m.viewer_metadata as { role?: string } | undefined)?.role ?? null } : null;
+  }
+  return { grupos, canal };
+}
+
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
@@ -338,6 +372,12 @@ const enviarSchema = z.object({
   jid: z.string().regex(/^\d+@(s\.whatsapp\.net|lid)$/),
   texto: z.string().trim().min(1).max(4000),
 });
+const publicarSchema = z.object({
+  jid: z.string().refine(ehDestinoPublico, "jid precisa ser @newsletter ou @g.us"),
+  texto: z.string().trim().min(1).max(4000),
+  imagemBase64: z.string().min(100).optional(),
+  mimetype: z.string().default("image/png"),
+});
 const audioSchema = z.object({
   jid: z.string().regex(/^\d+@(s\.whatsapp\.net|lid)$/),
   base64: z.string().min(100),
@@ -369,6 +409,13 @@ async function tratar(req: http.IncomingMessage, res: http.ServerResponse) {
   if (req.method === "POST" && url.pathname === "/enviar-audio") {
     const { jid, base64, mimetype } = validar(audioSchema, await lerJson(req, MAX_AUDIO_BYTES));
     return responder(res, 200, await enviarAudio(jid, base64, mimetype));
+  }
+  if (req.method === "GET" && url.pathname === "/canais") {
+    return responder(res, 200, await canais(url.searchParams.get("convite")));
+  }
+  if (req.method === "POST" && url.pathname === "/publicar") {
+    const { jid, texto, imagemBase64, mimetype } = validar(publicarSchema, await lerJson(req, MAX_IMAGEM_BYTES));
+    return responder(res, 200, await publicar(jid, texto, imagemBase64, mimetype));
   }
   return responder(res, 404, { motivo: "rota_inexistente" });
 }
