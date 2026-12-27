@@ -321,8 +321,20 @@ async function canais(convite: string | null) {
   ]);
   let canal: Record<string, unknown> | null = null;
   if (convite) {
-    const m = await sock.newsletterMetadata("invite", convite).catch(() => null) as Record<string, unknown> | null;
-    canal = m ? { jid: m.id, nome: (m.thread_metadata as { name?: { text?: string } } | undefined)?.name?.text ?? m.name ?? null, papel: (m.viewer_metadata as { role?: string } | undefined)?.role ?? null } : null;
+    const s = sock;
+    const porConvite = await s.newsletterMetadata("invite", convite).catch(() => null) as Record<string, unknown> | null;
+    // A consulta pelo JID traz o viewer_metadata (papel deste número) de forma mais confiável que a pelo convite.
+    const porJid = typeof porConvite?.id === "string"
+      ? await s.newsletterMetadata("jid", porConvite.id).catch(() => null) as Record<string, unknown> | null
+      : null;
+    const m = porJid ?? porConvite;
+    const viewer = (m?.viewer_metadata ?? porConvite?.viewer_metadata) as Record<string, unknown> | null | undefined;
+    canal = m ? {
+      jid: m.id,
+      nome: (m.thread_metadata as { name?: { text?: string } } | undefined)?.name?.text ?? m.name ?? null,
+      papel: (viewer?.role as string | undefined) ?? null,
+      viewer: viewer ?? null,
+    } : null;
   }
   return { grupos, canal };
 }
