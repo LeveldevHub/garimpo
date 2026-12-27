@@ -32,6 +32,7 @@ import makeWASocket, {
 import pino from "pino";
 import QRCode from "qrcode";
 import { z } from "zod";
+import { limparSessao } from "./sessao";
 
 try { process.loadEnvFile(); } catch { /* sem .env: usa só o ambiente do processo */ }
 
@@ -106,10 +107,10 @@ async function conectar() {
         sock = null;
         if (codigo === DisconnectReason.loggedOut || codigo === DisconnectReason.badSession) {
           console.log("[whatsapp] sessão encerrada no celular; apagando sessão salva");
-          await fs.rm(SESSAO_DIR, { recursive: true, force: true });
           estado = "desconectado";
           qr = null;
           numero = null;
+          await limparSessao(SESSAO_DIR).catch((erro) => console.error("[whatsapp] erro ao apagar sessão:", erro));
           return;
         }
         if (desligando) return;
@@ -143,7 +144,7 @@ async function desconectar() {
   qr = null;
   numero = null;
   if (s) await s.logout().catch(() => s.end(undefined));
-  await fs.rm(SESSAO_DIR, { recursive: true, force: true });
+  await limparSessao(SESSAO_DIR);
 }
 
 // ---------------------------------------------------------------------------
